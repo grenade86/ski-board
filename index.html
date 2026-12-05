@@ -96,6 +96,14 @@ a.gm-btn{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px
 a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weight:700;text-decoration:none}
 .stretch.here{border:3px solid var(--link)}
 .here-tag{display:inline-block;font-size:13px;font-weight:900;letter-spacing:1px;padding:2px 8px;border-radius:999px;background:var(--link);color:var(--card);margin-bottom:4px}
+.trip{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:10px 0 0}
+.trip.run{border:2px solid var(--link)}
+.trip-row{display:flex;flex-wrap:wrap;gap:8px}
+.trip-row button{flex:1 1 140px}
+.trip-line{font-size:17px;font-weight:800;line-height:1.3}
+.trip ul{margin:6px 0 0;padding-left:20px}
+.trip li{margin:2px 0}
+.trip>button{margin-top:8px}
 </style>
 </head>
 <body>
@@ -137,7 +145,7 @@ a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weigh
 <script>
 (function () {
 'use strict';
-var VERSION = 'Ski Trip board v1.3 (Follow my location, Google Maps links, home address on the phone), Sat 5 Dec 2026';
+var VERSION = 'Ski Trip board v1.4 (trip timer: start, arrived, time per stretch), Sat 5 Dec 2026';
 
 // ---------------------------------------------------------------- settings and route model
 // Ported from scripts/ski_trip.py v1.1 and kb/ski-trip-config.json (Fri 4 Dec 2026).
@@ -832,6 +840,7 @@ function render() {
     [ctx.primary, ctx.primary === 'up' ? 'home' : 'up'].map(function (L) {
       return h('a', {class: 'gm-btn', id: 'gm-' + L, href: gmDriveUrl(L, ctx), target: '_blank', rel: 'noopener noreferrer'}, L === 'up' ? 'Drive up' : 'Drive home');
     }), homeAddr() ? null : h('span', {class: 'small gm-lbl'}, 'Drive home goes to Parker until you add your home address in Settings (kept on this phone only).')));
+  main.appendChild(renderTrip(ctx, fv));
 
   // updated line, stale warning, errors
   var updTxt = busy ? 'Updating...' : (fr.updatedAt ? 'Updated ' + hm(fr.updatedAt) + ' MT' + (FX ? '' : ' \u00b7 next ' + hm(nextAt || ctx.now + REFRESH_MS)) : 'No data yet');
@@ -1197,6 +1206,7 @@ function onFix(p) {
   }
   var ctx = buildCtx(), v = followView(ctx), key = followKey(v);
   if (key !== F.shown) {   // a new stretch (or direction): rebuild and roll the cards to the top
+    tripMark(v);
     render();
     if (v.state === 'on') { try { window.scrollTo({top: 0, behavior: 'smooth'}); } catch (e) { window.scrollTo(0, 0); } }
   } else if (nowMs() - F.shownAt > 60000) render();
@@ -1220,6 +1230,122 @@ if (FX_NAME && QS.get('pos')) {   // tests: index.html?fixture=<name>&pos=<lat>,
     F.fix = {lat: fxPos[0], lon: fxPos[1], acc: Number(QS.get('acc') || 20), at: null};
     F.dir = QS.get('dir') === 'home' ? 'home' : (QS.get('dir') === 'up' ? 'up' : null);
   }
+}
+
+// ---------------------------------------------------------------- Trip timer (added Sat 5 Dec 2026)
+// Tap Start when you leave and Arrived at the first stop. With Follow on, each change of stretch is stamped too, so the
+// drive splits into time per stretch. Everything stays on this phone; Share sends the times only (no location).
+// Over a season the times, matched to the road conditions of that hour, give a better 'how long to get up there'.
+var TRIP_KEEP = 20, TRIP_MARKS = 40;
+var TRIP;            // the drive in progress or just finished: {leg, start, end, where, marks: [[ms, stretch label], ...]}
+var TRIPS = null;    // finished drives, newest first
+function tripNow() {
+  if (TRIP === undefined) {
+    if (FX_NAME && CLOCK === null) return null;   // fixture: wait for the fixture clock
+    TRIP = load('trip', null); TRIPS = load('trips', []);
+    var demo = FX_NAME ? QS.get('trip') : null;    // tests: &trip=run | done
+    if (demo === 'run' || demo === 'done') {
+      var t0 = nowMs() - (demo === 'run' ? 72 : 125) * 60000;
+      TRIP = {leg: 'up', start: t0, end: demo === 'done' ? t0 + 120 * 60000 : null, where: demo === 'done' ? 'on I-70 near Frisco' : '',
+        marks: [[t0 + 3 * 60000, 'Test stretch A'], [t0 + 25 * 60000, 'Test stretch B'], [t0 + 61 * 60000, 'Test stretch C']]};
+      TRIPS = demo === 'done' ? [TRIP] : [];
+    }
+  }
+  if (TRIPS === null) TRIPS = load('trips', []);
+  return TRIP;
+}
+function tripSave() { save('trip', TRIP); save('trips', TRIPS); }
+function dur(ms) { var m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm'; }
+function hm12(ms) { var t = mt(ms); return (t.H % 12 || 12) + ':' + pad(t.M) + ' ' + (t.H < 12 ? 'AM' : 'PM'); }
+function tripSplits(t) {   // [[label, ms in that stretch], ...]
+  var end = t.end || nowMs();
+  return t.marks.map(function (m, i) { return [m[1], (i + 1 < t.marks.length ? t.marks[i + 1][0] : end) - m[0]]; });
+}
+function tripText(t) {
+  var d = mt(t.start), lines = ['Ski Trip drive time, ' + d.wd + ' ' + d.d + ' ' + d.mon + ': ' + (t.leg === 'up' ? 'GOING UP' : 'COMING HOME') + '.',
+    'Left ' + hm12(t.start) + ', arrived ' + hm12(t.end) + (t.where ? ' (' + t.where + ')' : '') + ': ' + dur(t.end - t.start) + '.'];
+  if (t.marks.length) lines.push('By stretch: ' + tripSplits(t).map(function (x) { return x[0] + ' ' + dur(x[1]); }).join(' \u00b7 ') +
+    (t.marks[0][0] - t.start > 5 * 60000 ? ' (' + dur(t.marks[0][0] - t.start) + ' before Follow was on)' : '') + '.');
+  return lines.join('\n');
+}
+function tripMark(v) {
+  var t = tripNow();
+  if (!t || t.end || !v || v.state !== 'on') return;
+  var last = t.marks[t.marks.length - 1];
+  if (last && last[1] === v.cur.label) return;
+  if (t.marks.length < TRIP_MARKS) { t.marks.push([nowMs(), v.cur.label]); tripSave(); }
+}
+function tripStart(leg) {
+  tripNow();
+  TRIP = {leg: leg, start: nowMs(), end: null, where: '', marks: []};
+  tripMark(followView(buildCtx()));
+  tripSave(); render();
+}
+function tripArrive() {
+  var t = tripNow(); if (!t) return;
+  var v = followView(buildCtx());
+  t.end = nowMs(); t.where = v.state === 'on' ? followWhere(v) : '';
+  TRIPS = [t].concat(TRIPS.filter(function (x) { return x.start !== t.start; })).slice(0, TRIP_KEEP);
+  tripSave(); render();
+}
+function tripResume() {   // tapped Arrived too soon
+  var t = tripNow(); if (!t) return;
+  t.end = null; t.where = '';
+  TRIPS = TRIPS.filter(function (x) { return x.start !== t.start; });
+  tripSave(); render();
+}
+function tripCancel() {
+  if (!window.confirm('Stop this drive timer without saving it?')) return;
+  TRIP = null; tripSave(); render();
+}
+function tripClear() { TRIP = null; tripSave(); render(); }
+function tripShare() {
+  var t = tripNow(); if (!t || !t.end) return;
+  var text = tripText(t);
+  if (navigator.share) { navigator.share({text: text}).catch(function () { /* closed the share sheet */ }); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { window.alert('Copied. Paste it into WhatsApp.'); },
+      function () { window.prompt('Copy this:', text); });
+    return;
+  }
+  window.prompt('Copy this:', text);
+}
+function renderTrip(ctx, fv) {
+  var t = tripNow(), state = !t ? 'idle' : (t.end ? 'done' : 'run');
+  var box = h('section', {id: 'trip', class: 'trip' + (state === 'run' ? ' run' : ''), 'aria-label': 'Trip timer', 'data-trip-state': state});
+  if (state === 'idle') {
+    box.appendChild(h('div', {class: 'trip-row'}, [ctx.primary, ctx.primary === 'up' ? 'home' : 'up'].map(function (L) {
+      return h('button', {type: 'button', id: 'trip-start-' + L, class: L === ctx.primary ? 'primary' : null,
+        onclick: function () { tripStart(L); }}, '\u23f1 Start ' + (L === 'up' ? 'drive up' : 'drive home'));
+    })));
+    box.appendChild(h('div', {class: 'small'}, 'Trip timer: tap Start when you leave and Arrived at your first stop. With Follow on (app open), ' +
+      'it also times each stretch. Saved on this phone; Share sends only the times.'));
+  } else if (state === 'run') {
+    var last = t.marks[t.marks.length - 1];
+    box.appendChild(h('div', {class: 'trip-line', id: 'trip-line'}, '\u23f1 ' + (t.leg === 'up' ? 'Driving up' : 'Driving home') +
+      ': left ' + hm(t.start) + ', ' + dur(nowMs() - t.start) + ' so far'));
+    box.appendChild(h('div', {class: 'small'}, last ? 'This stretch: ' + last[1] + ', since ' + hm(last[0]) :
+      (F.on ? 'Stretch times start when GPS puts you on the route.' : 'Turn on Follow my location to time each stretch too.')));
+    box.appendChild(h('button', {type: 'button', id: 'trip-arrive', class: 'primary wide', onclick: tripArrive}, 'Arrived'));
+    box.appendChild(h('button', {type: 'button', class: 'wide', onclick: tripCancel}, 'Cancel timer'));
+  } else {
+    box.appendChild(h('div', {class: 'trip-line', id: 'trip-line'}, '\u23f1 ' + (t.leg === 'up' ? 'Up' : 'Home') + ': left ' + hm(t.start) +
+      ', arrived ' + hm(t.end) + ', ' + dur(t.end - t.start)));
+    if (t.where) box.appendChild(h('div', {class: 'small'}, 'Arrived ' + t.where + '.'));
+    if (t.marks.length) box.appendChild(h('ul', {id: 'trip-splits'}, tripSplits(t).map(function (x) { return h('li', null, x[0] + ': ' + dur(x[1])); })));
+    box.appendChild(h('button', {type: 'button', id: 'trip-share', class: 'primary wide', onclick: tripShare}, 'Share trip times'));
+    box.appendChild(h('div', {class: 'trip-row'},
+      h('button', {type: 'button', onclick: tripResume}, 'Not there yet'),
+      h('button', {type: 'button', onclick: tripClear}, 'Done')));
+    if (FX_NAME) box.appendChild(h('pre', {id: 'trip-text', hidden: true}, tripText(t)));   // tests read the share text
+  }
+  var past = (TRIPS || []).filter(function (x) { return !t || x.start !== t.start; });
+  if (past.length) box.appendChild(h('details', {'data-key': 'trip-past'}, h('summary', null, 'Past drives (' + past.length + ')'),
+    h('ul', null, past.slice(0, 10).map(function (x) {
+      var d = mt(x.start);
+      return h('li', null, d.wd + ' ' + d.d + ' ' + d.mon + ', ' + (x.leg === 'up' ? 'up' : 'home') + ': ' + hm(x.start) + ' to ' + hm(x.end) + ', ' + dur(x.end - x.start));
+    }))));
+  return box;
 }
 
 // ---------------------------------------------------------------- Google Maps links (added Sat 5 Dec 2026)
