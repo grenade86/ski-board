@@ -85,6 +85,13 @@ select,input[type=time],input[type=date]{width:100%;min-height:44px;padding:8px 
 footer{margin-top:26px;font-size:14px;color:var(--muted)}
 footer p{margin:6px 0}
 .small{font-size:13px;color:var(--muted)}
+.follow{background:var(--card);border:2px solid var(--link);border-radius:14px;padding:10px 12px;margin:0 0 10px}
+.follow.off{border-width:1px;border-color:var(--line)}
+.follow-line{font-size:18px;font-weight:800;line-height:1.3}
+.follow button{margin-top:8px}
+button.wide{width:100%}
+.stretch.here{border:3px solid var(--link)}
+.here-tag{display:inline-block;font-size:13px;font-weight:900;letter-spacing:1px;padding:2px 8px;border-radius:999px;background:var(--link);color:var(--card);margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -123,7 +130,7 @@ footer p{margin:6px 0}
 <script>
 (function () {
 'use strict';
-var VERSION = 'Ski Trip board v1.0, built Fri 4 Dec 2026';
+var VERSION = 'Ski Trip board v1.1 (Follow my location), Sat 5 Dec 2026';
 
 // ---------------------------------------------------------------- settings and route model
 // Ported from scripts/ski_trip.py v1.1 and kb/ski-trip-config.json (Fri 4 Dec 2026).
@@ -791,6 +798,13 @@ function render() {
   var modeTxt = ctx.mode + ': ' + dayLabel(ctx.skiDay) + (ctx.mode === 'PREVIEW' ? (ctx.skiDay === addDays(ctx.today, 1) ? ' (tomorrow)' : '') : '');
   document.getElementById('mode').textContent = modeTxt;
   var main = h('div', null);
+  var fv = followView(ctx);   // Follow my location: when on, its box and the here / next cards lead the page
+  F.shown = followKey(fv); F.shownAt = nowMs();
+  if (fv.state !== 'off') main.appendChild(renderFollow(ctx, fv));
+  if (fv.state === 'on') {
+    main.appendChild(renderStretch(fv.cur, ctx, 'YOU ARE HERE'));
+    if (fv.ahead[1]) main.appendChild(renderStretch(fv.ahead[1], ctx, 'NEXT'));
+  }
   var up = legStatus('up', ctx, fr), home = legStatus('home', ctx, fr);
   var homeFree = ctx.homeMs + boff(0, 1, ctx.area.total) * 60000;
   var legsEl = h('section', {class: 'legs', 'aria-label': 'Status by leg'});
@@ -836,17 +850,28 @@ function render() {
   main.appendChild(errs);
   main.appendChild(h('div', {class: 'btns'}, h('button', {type: 'button', class: 'primary', onclick: function () { refresh('button'); }}, 'Refresh now'),
     h('button', {type: 'button', onclick: function () { document.getElementById('settings').scrollIntoView({behavior: 'smooth'}); }}, 'Settings')));
+  if (fv.state === 'off') main.appendChild(renderFollow(ctx, fv));
   if (ctx.dayNote) main.appendChild(h('p', {class: 'banner stale'}, ctx.dayNote));
   if (ctx.mode === 'PREVIEW') main.appendChild(h('p', {class: 'note'}, 'Preview: road conditions below are as of now, not a forecast for ' + dayLabel(ctx.skiDay) + '. Scheduled work and closures, and the weather, are matched to your drive times.'));
 
   // stretches
-  main.appendChild(h('h2', null, 'The route, in drive order'));
+  main.appendChild(h('h2', null, fv.state === 'on' ? (fv.ahead.length > 2 ? 'The road after that' : 'The route') : 'The route, in drive order'));
   var ev = S.cdot.events;
   main.appendChild(h('p', {class: 'note'}, ev && ev.list ? 'CDOT snapshot ' + hm(ev.lastGood) + ' MT: ' + (ev.nStatewide || '?') + ' events statewide' +
     (ev.downloadedAt ? ' (feed downloaded ' + hm(ev.downloadedAt) + ')' : '') + ', ' + ctx.events.filter(function (x) { return !x.ctx; }).length + ' on your route. ' +
     (dropsOn(areaCorridors(ctx.area)) ? dropsOn(areaCorridors(ctx.area)) + ' permanent truck restrictions left out. ' : '') +
     'Pass times: going up / coming home.' : 'No road data yet.'));
-  ctx.stretches.forEach(function (s) { main.appendChild(renderStretch(s, ctx)); });
+  if (fv.state === 'on') {   // the rest ahead in travel order, then what is behind (folded), then context cards
+    fv.ahead.slice(2).forEach(function (s) { main.appendChild(renderStretch(s, ctx)); });
+    if (fv.ahead.length <= 2) main.appendChild(h('p', {class: 'note'}, 'Nothing ahead after the cards at the top.'));
+    if (fv.behind.length) {
+      var bd = h('details', {'data-key': 'follow-behind', open: openKeys['follow-behind'] ? true : null},
+        h('summary', null, 'Behind you (' + fv.behind.length + ' stretch' + (fv.behind.length > 1 ? 'es' : '') + ')'));
+      fv.behind.forEach(function (s) { bd.appendChild(renderStretch(s, ctx)); });
+      main.appendChild(bd);
+    }
+    ctx.stretches.filter(function (s) { return s.kind === 'ctx'; }).forEach(function (s) { main.appendChild(renderStretch(s, ctx)); });
+  } else ctx.stretches.forEach(function (s) { main.appendChild(renderStretch(s, ctx)); });
 
   // weather
   main.appendChild(renderAlerts(ctx));
@@ -859,8 +884,9 @@ function render() {
   writeDiag(ctx, fr, up, home, errKeys, staleOn);
 }
 
-function renderStretch(s, ctx) {
-  var card = h('section', {class: 'card stretch' + (s.kind === 'ctx' ? ' ctx' : ''), 'data-key': s.key});
+function renderStretch(s, ctx, badge) {
+  var card = h('section', {class: 'card stretch' + (s.kind === 'ctx' ? ' ctx' : '') + (badge ? ' here' : ''), 'data-key': s.key, 'data-badge': badge || null});
+  if (badge) card.appendChild(h('div', {class: 'here-tag'}, badge));
   var mpLabel = s.mp && (s.kind === 'corr' || s.kind === 'spur') && s.label.indexOf(s.route) < 0 ? s.route : '';
   card.appendChild(h('h3', null, s.label + ' ', h('span', {class: 'mp'}, mpLabel)));
   if (s.kind === 'ctx') card.appendChild(h('div', {class: 'pass'}, 'Not on your route: shown for context, not counted in the status.'));
@@ -1044,6 +1070,145 @@ function writeDiag(ctx, fr, up, home, errKeys, staleOn) {
   document.getElementById('diag').textContent = JSON.stringify(d);
 }
 
+// ---------------------------------------------------------------- follow my location (added Sat 5 Dec 2026)
+// The phone's own GPS, read by the browser. The position stays on the phone: no request carries it.
+// ROUTE_GEO is the Parker -> Copper drive path (public OSRM router, Sat 5 Dec 2026), each point tagged with its card.
+// I-70 points carry mileposts fitted to CDOT's road-weather stations (test/make_route_geo.py; 21 stations, about
+// 1.00 mile of road per milepost throughout). Points: [lat, lon, tag index, km from Parker, milepost or null].
+var ROUTE_GEO = {"tags":["co83","e470","i25","c470","i70","dest"],"pts":[[39.5186,-104.76139,0,0.0,null],[39.51834,-104.76147,0,0.03,null],[39.51876,-104.76431,0,0.28,null],[39.51898,-104.76482,0,0.33,null],[39.51932,-104.76508,0,0.37,null],[39.5287,-104.76633,0,1.42,null],[39.53641,-104.76771,0,2.28,null],[39.53856,-104.76864,0,2.53,null],[39.55281,-104.77665,0,4.25,null],[39.55381,-104.77686,0,4.36,null],[39.55415,-104.77651,0,4.41,null],[39.55428,-104.776,0,4.46,null],[39.55407,-104.77536,0,4.52,null],[39.55361,-104.77509,0,4.58,null],[39.55308,-104.77528,0,4.64,null],[39.55242,-104.77596,0,4.73,null],[39.5519,-104.77682,1,4.83,null],[39.55043,-104.77928,1,5.09,null],[39.54957,-104.78123,1,5.29,null],[39.549,-104.78327,1,5.47,null],[39.5487,-104.7853,1,5.65,null],[39.54867,-104.78799,1,5.88,null],[39.54968,-104.7987,1,6.8,null],[39.55006,-104.80096,1,7.0,null],[39.55078,-104.80324,1,7.21,null],[39.55424,-104.8102,1,7.92,null],[39.55534,-104.81295,1,8.19,null],[39.55625,-104.81726,1,8.57,null],[39.55647,-104.82098,1,8.89,null],[39.55625,-104.82419,1,9.17,null],[39.55575,-104.82701,1,9.42,null],[39.55132,-104.84342,1,10.91,null],[39.5509,-104.84655,1,11.18,null],[39.55085,-104.84964,1,11.45,null],[39.55115,-104.85256,1,11.7,null],[39.55177,-104.85542,1,11.95,null],[39.55439,-104.86219,1,12.6,null],[39.55488,-104.86396,1,12.76,null],[39.55524,-104.86648,1,12.98,null],[39.5555,-104.87126,1,13.39,null],[39.55553,-104.87209,2,13.46,null],[39.55573,-104.87511,2,13.72,null],[39.55618,-104.87708,2,13.9,null],[39.55725,-104.87947,2,14.14,null],[39.55788,-104.88045,2,14.25,null],[39.55823,-104.88067,2,14.29,null],[39.55829,-104.88075,3,14.3,null],[39.56117,-104.88381,3,14.71,null],[39.56266,-104.88601,3,14.96,null],[39.56384,-104.88888,3,15.24,null],[39.56448,-104.89246,3,15.56,null],[39.56393,-104.90497,3,16.63,null],[39.56468,-104.91492,3,17.49,null],[39.56465,-104.91755,3,17.72,null],[39.56408,-104.92069,3,18.0,null],[39.56084,-104.93161,3,19.0,null],[39.56047,-104.93387,3,19.2,null],[39.56035,-104.93632,3,19.41,null],[39.56049,-104.93853,3,19.6,null],[39.56089,-104.94076,3,19.79,null],[39.56148,-104.94277,3,19.98,null],[39.56305,-104.94683,3,20.37,null],[39.56365,-104.94967,3,20.62,null],[39.56379,-104.95204,3,20.82,null],[39.56343,-104.95881,3,21.41,null],[39.56351,-104.96183,3,21.66,null],[39.56541,-104.97671,3,22.96,null],[39.56558,-104.97977,3,23.22,null],[39.56532,-104.98374,3,23.56,null],[39.56452,-104.98756,3,23.9,null],[39.56298,-104.99166,3,24.29,null],[39.5603,-104.99623,3,24.79,null],[39.55964,-104.99768,3,24.93,null],[39.55902,-105.00009,3,25.15,null],[39.5589,-105.00269,3,25.37,null],[39.55937,-105.00548,3,25.62,null],[39.56351,-105.01972,3,26.92,null],[39.56392,-105.02249,3,27.16,null],[39.56435,-105.0306,3,27.86,null],[39.56513,-105.03765,3,28.47,null],[39.56565,-105.03951,3,28.64,null],[39.56752,-105.04361,3,29.05,null],[39.56787,-105.04516,3,29.19,null],[39.56798,-105.04676,3,29.33,null],[39.56584,-105.06558,3,30.96,null],[39.56534,-105.06784,3,31.16,null],[39.56417,-105.07021,3,31.4,null],[39.55503,-105.08276,3,32.88,null],[39.55395,-105.08573,3,33.16,null],[39.55365,-105.08877,3,33.42,null],[39.55388,-105.09093,3,33.61,null],[39.55444,-105.09292,3,33.79,null],[39.5581,-105.10023,3,34.54,null],[39.55941,-105.10382,3,34.88,null],[39.56021,-105.1083,3,35.27,null],[39.56048,-105.11564,3,35.9,null],[39.56077,-105.11843,3,36.15,null],[39.5616,-105.12197,3,36.46,null],[39.56284,-105.1251,3,36.77,null],[39.56422,-105.12752,3,37.02,null],[39.56567,-105.12943,3,37.25,null],[39.57277,-105.13761,3,38.31,null],[39.57558,-105.14014,3,38.69,null],[39.57808,-105.14157,3,38.99,null],[39.59532,-105.14948,3,41.01,null],[39.60102,-105.15303,3,41.71,null],[39.60374,-105.15374,3,42.02,null],[39.60621,-105.15358,3,42.29,null],[39.60774,-105.15307,3,42.47,null],[39.61394,-105.15024,3,43.2,null],[39.61623,-105.14969,3,43.45,null],[39.61909,-105.14995,3,43.77,null],[39.62174,-105.15117,3,44.08,null],[39.632,-105.1601,3,45.45,null],[39.63445,-105.16268,3,45.8,null],[39.63759,-105.16685,3,46.3,null],[39.64428,-105.17777,3,47.49,null],[39.64581,-105.17936,3,47.71,null],[39.64739,-105.1803,3,47.9,null],[39.64946,-105.18085,3,48.14,null],[39.65766,-105.18187,3,49.05,null],[39.65955,-105.18269,3,49.27,null],[39.66266,-105.18498,3,49.67,null],[39.66419,-105.18579,3,49.85,null],[39.67409,-105.1884,3,50.97,null],[39.6783,-105.18873,3,51.44,null],[39.68818,-105.18763,3,52.53,null],[39.68992,-105.18764,3,52.72,null],[39.69161,-105.18802,3,52.91,null],[39.69307,-105.18865,3,53.08,null],[39.69894,-105.19266,3,53.82,null],[39.70063,-105.19337,3,54.02,null],[39.70242,-105.19344,3,54.22,null],[39.70951,-105.19207,3,55.01,null],[39.71085,-105.19257,3,55.16,null],[39.71397,-105.19514,3,55.58,null],[39.71466,-105.19514,3,55.65,null],[39.71523,-105.19464,3,55.73,null],[39.7154,-105.19382,3,55.81,null],[39.71508,-105.19315,3,55.87,null],[39.71454,-105.19295,3,55.94,null],[39.71379,-105.19323,3,56.02,null],[39.71319,-105.1937,4,56.1,259.8],[39.70087,-105.20325,4,57.69,258.8],[39.6964,-105.20771,4,58.32,258.4],[39.69581,-105.20875,4,58.43,258.3],[39.69548,-105.21011,4,58.55,258.2],[39.6955,-105.21137,4,58.66,258.2],[39.69617,-105.21464,4,58.95,258.0],[39.69629,-105.21932,4,59.35,257.8],[39.69839,-105.22727,4,60.07,257.3],[39.69866,-105.23676,4,60.89,256.8],[39.69932,-105.2384,4,61.05,256.7],[39.70098,-105.2402,4,61.29,256.6],[39.70153,-105.24107,4,61.38,256.5],[39.70296,-105.2456,4,61.8,256.2],[39.70462,-105.25411,4,62.56,255.8],[39.70462,-105.25567,4,62.69,255.7],[39.70404,-105.25969,4,63.04,255.5],[39.70401,-105.26161,4,63.21,255.4],[39.70589,-105.27482,4,64.36,254.7],[39.70647,-105.27704,4,64.56,254.5],[39.70893,-105.28324,4,65.16,254.2],[39.70944,-105.29021,4,65.76,253.8],[39.70984,-105.29292,4,66.0,253.6],[39.71418,-105.30972,4,67.51,252.7],[39.71439,-105.31116,4,67.64,252.6],[39.71415,-105.31294,4,67.79,252.5],[39.71348,-105.31444,4,67.94,252.4],[39.70829,-105.32072,4,68.73,251.9],[39.70236,-105.32976,4,69.75,251.3],[39.70173,-105.33165,4,69.92,251.2],[39.70166,-105.33393,4,70.12,251.1],[39.70359,-105.3406,4,70.73,250.7],[39.70441,-105.34273,4,70.94,250.6],[39.70556,-105.34451,4,71.14,250.4],[39.70884,-105.34787,4,71.6,250.2],[39.70993,-105.34929,4,71.77,250.0],[39.71113,-105.35151,4,72.0,249.9],[39.71199,-105.35404,4,72.24,249.8],[39.71245,-105.35693,4,72.49,249.6],[39.7127,-105.36553,4,73.23,249.1],[39.71328,-105.36712,4,73.38,249.0],[39.71525,-105.37031,4,73.73,248.8],[39.71583,-105.37245,4,73.93,248.7],[39.71578,-105.37481,4,74.13,248.6],[39.71484,-105.37922,4,74.53,248.3],[39.7149,-105.38043,4,74.63,248.3],[39.71578,-105.38399,4,74.95,248.1],[39.71597,-105.38585,4,75.11,248.0],[39.71554,-105.39206,4,75.65,247.6],[39.71566,-105.39442,4,75.85,247.5],[39.71654,-105.39726,4,76.11,247.3],[39.71896,-105.40108,4,76.54,247.1],[39.71953,-105.40234,4,76.66,247.0],[39.72194,-105.41182,4,77.52,246.5],[39.72353,-105.41617,4,77.93,246.2],[39.7263,-105.4213,4,78.47,245.9],[39.72854,-105.42358,4,78.78,245.7],[39.73002,-105.42558,4,79.02,245.6],[39.73101,-105.4264,4,79.15,245.5],[39.73381,-105.42787,4,79.49,245.3],[39.73834,-105.43148,4,80.07,244.9],[39.74114,-105.43285,4,80.41,244.7],[39.74344,-105.4333,4,80.67,244.6],[39.74416,-105.43418,4,80.78,244.5],[39.74579,-105.438,4,81.15,244.3],[39.74586,-105.43888,4,81.23,244.2],[39.74569,-105.4398,4,81.31,244.2],[39.74401,-105.4429,4,81.63,244.0],[39.74379,-105.44364,4,81.7,243.9],[39.74382,-105.44473,4,81.8,243.9],[39.74448,-105.44671,4,81.98,243.8],[39.74464,-105.44777,4,82.07,243.7],[39.74451,-105.44867,4,82.15,243.7],[39.74346,-105.45167,4,82.43,243.5],[39.74333,-105.45305,4,82.56,243.4],[39.74374,-105.4548,4,82.71,243.3],[39.74634,-105.45994,4,83.24,243.0],[39.74701,-105.46332,4,83.54,242.8],[39.747,-105.46415,4,83.61,242.8],[39.74673,-105.46549,4,83.73,242.7],[39.74541,-105.46823,4,84.01,242.5],[39.74543,-105.4717,4,84.31,242.3],[39.7439,-105.48167,4,85.18,241.8],[39.74396,-105.48358,4,85.34,241.7],[39.74477,-105.48686,4,85.64,241.5],[39.7447,-105.48847,4,85.78,241.4],[39.74423,-105.48985,4,85.91,241.4],[39.74107,-105.49655,4,86.58,241.0],[39.74064,-105.49796,4,86.71,240.9],[39.74033,-105.49983,4,86.88,240.8],[39.74046,-105.5061,4,87.41,240.4],[39.74133,-105.50934,4,87.71,240.3],[39.74148,-105.51053,4,87.81,240.2],[39.74143,-105.51379,4,88.09,240.0],[39.74101,-105.51603,4,88.29,239.9],[39.74087,-105.51786,4,88.45,239.8],[39.7409,-105.51996,4,88.63,239.7],[39.7413,-105.52209,4,88.82,239.6],[39.74282,-105.52721,4,89.29,239.3],[39.7435,-105.53175,4,89.68,239.0],[39.74485,-105.53716,4,90.17,238.7],[39.74609,-105.54052,4,90.49,238.5],[39.74726,-105.54453,4,90.86,238.3],[39.74859,-105.54719,4,91.13,238.1],[39.75105,-105.55041,4,91.52,237.9],[39.75236,-105.55362,4,91.83,237.7],[39.75456,-105.55589,4,92.14,237.5],[39.75523,-105.55692,4,92.26,237.4],[39.75565,-105.55849,4,92.4,237.3],[39.75556,-105.56129,4,92.64,237.2],[39.75587,-105.56286,4,92.78,237.1],[39.75919,-105.57048,4,93.53,236.6],[39.76239,-105.57661,4,94.16,236.2],[39.76321,-105.57917,4,94.4,236.1],[39.76443,-105.59061,4,95.39,235.5],[39.76416,-105.59944,4,96.15,235.0],[39.76507,-105.60529,4,96.66,234.7],[39.76551,-105.61304,4,97.33,234.2],[39.76658,-105.62103,4,98.03,233.8],[39.76658,-105.62379,4,98.26,233.7],[39.76602,-105.62866,4,98.68,233.4],[39.76439,-105.63352,4,99.14,233.2],[39.76216,-105.6456,4,100.2,232.5],[39.76012,-105.65314,4,100.89,232.1],[39.75935,-105.65465,4,101.04,232.0],[39.75829,-105.65608,4,101.21,231.9],[39.75343,-105.6603,4,101.86,231.4],[39.75228,-105.66182,4,102.04,231.3],[39.74556,-105.67844,4,103.65,230.3],[39.74302,-105.68316,4,104.15,230.0],[39.74174,-105.6844,4,104.32,229.9],[39.73742,-105.6869,4,104.85,229.6],[39.73265,-105.69148,4,105.5,229.1],[39.73096,-105.69251,4,105.71,229.0],[39.7229,-105.69553,4,106.64,228.4],[39.71096,-105.69735,4,107.97,227.6],[39.70985,-105.6977,4,108.1,227.5],[39.70875,-105.69848,4,108.24,227.4],[39.70466,-105.70349,4,108.86,227.1],[39.70048,-105.70936,4,109.54,226.6],[39.69888,-105.71447,4,110.02,226.3],[39.69779,-105.72017,4,110.52,226.0],[39.69456,-105.72664,4,111.18,225.6],[39.69429,-105.72823,4,111.32,225.5],[39.69433,-105.72979,4,111.46,225.4],[39.69685,-105.74715,4,112.97,224.5],[39.69656,-105.75621,4,113.75,224.0],[39.69591,-105.76139,4,114.2,223.7],[39.69642,-105.76617,4,114.61,223.5],[39.69514,-105.77273,4,115.2,223.1],[39.69481,-105.78087,4,115.9,222.7],[39.69443,-105.78572,4,116.31,222.4],[39.69464,-105.78783,4,116.5,222.3],[39.69569,-105.79102,4,116.79,222.1],[39.6959,-105.79317,4,116.98,222.0],[39.69559,-105.79526,4,117.16,221.9],[39.69323,-105.80274,4,117.86,221.4],[39.6921,-105.80784,4,118.31,221.2],[39.69188,-105.81029,4,118.52,221.0],[39.6939,-105.82323,4,119.66,220.3],[39.69904,-105.83405,4,120.75,219.6],[39.70145,-105.84123,4,121.42,219.2],[39.70206,-105.84364,4,121.63,219.1],[39.70169,-105.86106,4,123.13,218.1],[39.70147,-105.86311,4,123.31,218.0],[39.70075,-105.86522,4,123.5,217.9],[39.69604,-105.87387,4,124.41,217.3],[39.69501,-105.87543,4,124.59,217.2],[39.68967,-105.88147,4,125.37,216.7],[39.6835,-105.88743,4,126.22,216.2],[39.68271,-105.88852,4,126.35,216.1],[39.68215,-105.8898,4,126.48,216.1],[39.68175,-105.89185,4,126.66,215.9],[39.68163,-105.89751,4,127.15,215.7],[39.68117,-105.89895,4,127.28,215.6],[39.67965,-105.90201,4,127.59,215.4],[39.67911,-105.9044,4,127.81,215.2],[39.67933,-105.91876,4,129.04,214.5],[39.67903,-105.93455,4,130.39,213.7],[39.67876,-105.9364,4,130.56,213.6],[39.67727,-105.94024,4,130.92,213.3],[39.67676,-105.94275,4,131.15,213.2],[39.67673,-105.94394,4,131.25,213.2],[39.67712,-105.94817,4,131.61,212.9],[39.67708,-105.95355,4,132.08,212.6],[39.67652,-105.95565,4,132.27,212.4],[39.6743,-105.96051,4,132.75,212.1],[39.67381,-105.96855,4,133.44,211.7],[39.67352,-105.97007,4,133.58,211.6],[39.67279,-105.97154,4,133.73,211.5],[39.66992,-105.97499,4,134.16,211.3],[39.66625,-105.97747,4,134.62,211.0],[39.6628,-105.98162,4,135.15,210.7],[39.6604,-105.9877,4,135.73,210.3],[39.65781,-105.99205,4,136.2,210.1],[39.65666,-105.99563,4,136.54,209.8],[39.65507,-105.99872,4,136.85,209.6],[39.65407,-106.00152,4,137.12,209.5],[39.65347,-106.00459,4,137.39,209.3],[39.65329,-106.00963,4,137.82,209.0],[39.65233,-106.01454,4,138.26,208.7],[39.6519,-106.01562,4,138.36,208.7],[39.65028,-106.0183,4,138.65,208.5],[39.64916,-106.02209,4,139.0,208.3],[39.64568,-106.02771,4,139.62,207.9],[39.64533,-106.02894,4,139.73,207.8],[39.6449,-106.0336,4,140.13,207.5],[39.64447,-106.03554,4,140.31,207.4],[39.63975,-106.04568,4,141.32,206.8],[39.63801,-106.04858,4,141.64,206.6],[39.63455,-106.053,4,142.18,206.3],[39.62844,-106.06803,4,143.63,205.4],[39.62759,-106.06972,4,143.8,205.2],[39.62663,-106.07108,4,143.96,205.2],[39.62465,-106.07271,4,144.22,205.0],[39.62294,-106.0734,4,144.42,204.9],[39.62112,-106.07358,4,144.62,204.7],[39.61744,-106.07296,4,145.03,204.5],[39.61618,-106.07297,4,145.17,204.4],[39.61466,-106.07341,4,145.35,204.3],[39.61317,-106.07441,4,145.53,204.2],[39.6122,-106.07552,4,145.68,204.1],[39.60986,-106.07941,4,146.1,203.8],[39.6046,-106.0838,4,146.79,203.4],[39.60058,-106.08958,4,147.46,203.0],[39.59317,-106.09628,4,148.46,202.4],[39.5913,-106.09889,4,148.77,202.2],[39.58701,-106.10667,4,149.58,201.7],[39.58559,-106.10857,4,149.81,201.6],[39.58423,-106.10956,4,149.98,201.4],[39.58065,-106.11113,4,150.4,201.2],[39.57372,-106.11347,4,151.19,200.7],[39.57215,-106.11443,4,151.39,200.6],[39.57106,-106.11545,4,151.54,200.5],[39.56994,-106.11702,4,151.72,200.4],[39.56876,-106.11925,4,151.95,200.3],[39.5675,-106.12296,4,152.3,200.1],[39.56613,-106.12581,4,152.59,199.9],[39.5646,-106.12797,4,152.84,199.7],[39.56327,-106.12933,4,153.02,199.6],[39.56187,-106.13008,4,153.19,199.5],[39.55877,-106.13017,4,153.54,199.3],[39.55746,-106.13052,4,153.68,199.2],[39.55504,-106.13227,4,153.99,199.0],[39.55302,-106.13495,4,154.31,198.8],[39.55175,-106.13609,4,154.48,198.7],[39.54642,-106.13916,4,155.13,198.3],[39.54392,-106.13938,4,155.41,198.1],[39.54239,-106.13996,4,155.59,198.0],[39.5396,-106.14235,4,155.96,197.8],[39.53819,-106.14305,4,156.12,197.7],[39.53674,-106.14317,4,156.29,197.6],[39.53548,-106.14279,4,156.43,197.5],[39.53019,-106.13873,4,157.11,197.1],[39.52896,-106.13813,4,157.26,197.0],[39.52817,-106.13803,4,157.34,196.9],[39.52666,-106.13834,4,157.51,196.8],[39.52508,-106.13943,4,157.71,196.7],[39.52168,-106.14438,4,158.28,196.3],[39.5208,-106.14526,4,158.4,196.3],[39.51951,-106.14601,4,158.56,196.2],[39.51819,-106.1463,4,158.71,196.1],[39.51696,-106.14619,4,158.84,196.0],[39.51135,-106.1445,4,159.48,195.6],[39.51119,-106.14454,5,159.5,null],[39.50792,-106.14486,5,159.87,null],[39.50722,-106.14442,5,159.95,null],[39.50447,-106.14183,5,160.33,null],[39.50416,-106.14188,5,160.36,null],[39.50317,-106.14338,5,160.53,null],[39.50196,-106.14428,5,160.69,null],[39.50157,-106.14496,5,160.76,null],[39.50159,-106.14604,5,160.85,null],[39.50209,-106.14706,5,160.96,null],[39.50224,-106.14784,5,161.03,null],[39.50219,-106.14861,5,161.09,null],[39.50162,-106.15001,5,161.23,null],[39.50154,-106.15087,5,161.3,null],[39.50172,-106.15147,5,161.36,null],[39.50188,-106.15137,5,161.38,null],[39.50234,-106.1519,5,161.45,null],[39.50234,-106.15144,5,161.49,null]]};
+var FOLLOW_OFF_KM = 1.2;      // farther than this from the drive path = not on the route
+var FOLLOW_WEAK_M = 1500;     // GPS accuracy worse than this: shown as weak, not used for direction
+var FOLLOW_DIR_KM = 0.4;      // movement along the path that sets the direction (up = toward the mountains)
+var GEO_KX = 111.320 * Math.cos(39.6 * Math.PI / 180), GEO_KY = 110.574;
+var GEO_XY = ROUTE_GEO.pts.map(function (p) { return [p[1] * GEO_KX, p[0] * GEO_KY]; });
+var F = {on: false, watch: null, fix: null, err: '', dir: null, lastKm: null, wake: null, wakeOk: false, fake: false, shown: null, shownAt: 0};
+var FOLLOW_ROAD = {co83: 'Parker Road (CO 83)', e470: 'E-470', i25: 'the I-25 crossing', c470: 'C-470'};
+
+function geoLocate(lat, lon) {  // nearest point on the drive path
+  var P = [lon * GEO_KX, lat * GEO_KY], pts = ROUTE_GEO.pts, best = null;
+  for (var i = 0; i < pts.length - 1; i++) {
+    var a = GEO_XY[i], b = GEO_XY[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+    var t = L2 ? Math.max(0, Math.min(1, ((P[0] - a[0]) * dx + (P[1] - a[1]) * dy) / L2)) : 0;
+    var ex = P[0] - a[0] - t * dx, ey = P[1] - a[1] - t * dy, d = Math.sqrt(ex * ex + ey * ey);
+    if (!best || d < best.d) best = {d: d, i: i, t: t};
+  }
+  var A = pts[best.i], B = pts[best.i + 1], tag = ROUTE_GEO.tags[(best.t < 0.5 ? A : B)[2]];
+  var mp = A[4] !== null && B[4] !== null ? A[4] + best.t * (B[4] - A[4]) : (A[4] !== null ? A[4] : B[4]);
+  return {d: best.d, tag: tag, km: A[3] + best.t * (B[3] - A[3]), mp: tag === 'i70' && mp !== null ? r1(mp) : null};
+}
+function followView(ctx) {
+  if (!F.on) return {state: 'off'};
+  if (!F.fix) return {state: F.err ? 'err' : 'wait'};
+  var hit = geoLocate(F.fix.lat, F.fix.lon), dir = F.dir || ctx.primary;
+  var v = {state: 'off-route', hit: hit, dir: dir};
+  if (hit.d > FOLLOW_OFF_KM) return v;
+  var route = ctx.stretches.filter(function (s) { return s.kind !== 'ctx'; }), cur = null;
+  if (hit.tag === 'i70' || hit.tag === 'dest') {
+    if (hit.tag === 'dest' && ctx.area.exit !== 195) return v;   // the drive path ends at Copper
+    var mp = hit.tag === 'dest' ? 195 : hit.mp;
+    var i70 = route.filter(function (s) { return s.kind === 'i70'; });
+    cur = i70.filter(function (s) { return mp >= s.mp[0] && mp <= s.mp[1]; })[0] || null;
+    if (!cur && i70.length) {
+      var last = i70[i70.length - 1];
+      if (mp < last.mp[0] && mp > last.mp[0] - 0.6) cur = last;   // on the exit ramp
+      else if (mp < last.mp[0]) { v.past = true; return v; }
+    }
+  } else cur = route.filter(function (s) { return s.key === hit.tag; })[0] || null;
+  if (!cur) return v;
+  var order = dir === 'home' ? route.slice().reverse() : route, k = order.indexOf(cur);
+  v.state = 'on'; v.cur = cur; v.ahead = order.slice(k); v.behind = order.slice(0, k);
+  return v;
+}
+function followWhere(v) {  // "on I-70 near Georgetown", "at the Copper Mountain exit"
+  if (v.hit.tag === 'i70') return 'on I-70 near ' + placeAt(v.hit.mp);
+  if (v.hit.tag === 'dest') return 'at the Copper Mountain exit';
+  return 'on ' + (FOLLOW_ROAD[v.hit.tag] || v.cur.label);
+}
+function followKey(v) { return v.state === 'on' ? v.cur.key + '|' + v.dir : v.state + (v.past ? '-past' : ''); }
+function renderFollow(ctx, v) {
+  var box = h('section', {id: 'follow', class: 'follow' + (v.state === 'off' ? ' off' : ''), 'aria-label': 'Follow my location',
+    'data-follow-state': v.state, 'data-follow-key': v.cur ? v.cur.key : '', 'data-follow-dir': v.state === 'on' ? v.dir : ''});
+  if (v.state === 'off') {
+    box.appendChild(h('button', {type: 'button', class: 'primary wide', onclick: startFollow}, '📍 Follow my location'));
+    box.appendChild(h('div', {class: 'small'}, 'As you drive, the card for the stretch you are on moves to the top, with the next one under it. ' +
+      'Your location stays on this phone. For the passenger, not the driver.'));
+    return box;
+  }
+  var line;
+  if (v.state === 'wait') line = 'Following your location: waiting for GPS...';
+  else if (v.state === 'err') line = 'Location not available: ' + F.err;
+  else if (v.state === 'off-route') line = v.past ? 'Past your exit on I-70. Cards stay in drive order.' :
+    'Not on the mapped route yet (' + (v.hit.d / 1.609344).toFixed(1) + ' mi from it). Cards stay in drive order.';
+  else line = 'You are ' + followWhere(v) + ', ' + legName(v.dir) + '.' + (v.ahead.length > 1 ? ' Next: ' + v.ahead[1].label + '.' : ' Last stretch.');
+  box.appendChild(h('div', {class: 'follow-line', id: 'follow-line'}, '📍 ' + line));
+  var sub = [];
+  if (F.fix) sub.push('GPS ' + hm(F.fix.at || nowMs()) + ' MT' + (F.fix.acc > FOLLOW_WEAK_M ? ', weak (within ' + (F.fix.acc / 1609.344).toFixed(1) + ' mi)' : ''));
+  if (!F.fake && !F.wakeOk) sub.push('keep the screen on');
+  if (sub.length) box.appendChild(h('div', {class: 'small'}, sub.join(' · ')));
+  box.appendChild(h('button', {type: 'button', onclick: stopFollow}, 'Stop following'));
+  return box;
+}
+function wakeOn() {
+  if (!F.on || F.fake || F.wake || !navigator.wakeLock) return;
+  navigator.wakeLock.request('screen').then(function (l) {
+    F.wake = l; F.wakeOk = true;
+    l.addEventListener('release', function () { F.wake = null; F.wakeOk = false; });
+  }).catch(function () { F.wakeOk = false; });
+}
+function startFollow() {
+  F.on = true; F.err = ''; save('follow', true);
+  if (!F.fake) {
+    if (!navigator.geolocation) F.err = 'this browser has no location service.';
+    else if (F.watch === null) F.watch = navigator.geolocation.watchPosition(onFix, onFixErr, {enableHighAccuracy: true, maximumAge: 5000, timeout: 30000});
+    wakeOn();
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+function stopFollow() {
+  F.on = false; save('follow', false);
+  if (F.watch !== null && navigator.geolocation) navigator.geolocation.clearWatch(F.watch);
+  F.watch = null; F.fix = null; F.dir = null; F.lastKm = null; F.err = '';
+  if (F.wake) { try { F.wake.release(); } catch (e) { /* already released */ } }
+  F.wake = null; F.wakeOk = false;
+  render();
+}
+function onFix(p) {
+  var c = p.coords;
+  F.err = '';
+  F.fix = {lat: c.latitude, lon: c.longitude, acc: c.accuracy || 0, at: p.timestamp || nowMs()};
+  var hit = geoLocate(F.fix.lat, F.fix.lon);
+  if (hit.d <= FOLLOW_OFF_KM && F.fix.acc <= FOLLOW_WEAK_M) {
+    if (F.lastKm === null) F.lastKm = hit.km;
+    else if (Math.abs(hit.km - F.lastKm) >= FOLLOW_DIR_KM) { F.dir = hit.km > F.lastKm ? 'up' : 'home'; F.lastKm = hit.km; }
+  }
+  var ctx = buildCtx(), v = followView(ctx), key = followKey(v);
+  if (key !== F.shown) {   // a new stretch (or direction): rebuild and roll the cards to the top
+    render();
+    if (v.state === 'on') { try { window.scrollTo({top: 0, behavior: 'smooth'}); } catch (e) { window.scrollTo(0, 0); } }
+  } else if (nowMs() - F.shownAt > 60000) render();
+  else {
+    var old = document.getElementById('follow');
+    if (old) old.parentNode.replaceChild(renderFollow(ctx, v), old);
+  }
+}
+function onFixErr(e) {
+  if (e && e.code === 1) {
+    F.err = 'location is blocked for this page. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, set While Using. Then tap Follow again.';
+    if (F.watch !== null) navigator.geolocation.clearWatch(F.watch);
+    F.watch = null; save('follow', false);   // the box stays up so the message shows; Stop clears it
+  } else F.err = (e && e.code === 3 ? 'GPS timed out' : 'GPS unavailable') + '; still trying.';
+  if (!F.fix) render();
+}
+if (FX_NAME && QS.get('pos')) {   // tests: index.html?fixture=<name>&pos=<lat>,<lon>[&dir=up|home][&acc=<m>]
+  var fxPos = QS.get('pos').split(',').map(Number);
+  if (fxPos.length === 2 && isFinite(fxPos[0]) && isFinite(fxPos[1])) {
+    F.on = true; F.fake = true;
+    F.fix = {lat: fxPos[0], lon: fxPos[1], acc: Number(QS.get('acc') || 20), at: null};
+    F.dir = QS.get('dir') === 'home' ? 'home' : (QS.get('dir') === 'up' ? 'up' : null);
+  }
+}
+
 // ---------------------------------------------------------------- settings panel
 function initSettings() {
   var sel = document.getElementById('s-area');
@@ -1082,7 +1247,8 @@ function startLive() {
   initSettings();
   render();               // last good data first, with its time
   refresh('open');
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) maybeRefresh('foreground'); });
+  if (load('follow', false)) startFollow();   // was following when the app was closed: pick it back up
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { wakeOn(); maybeRefresh('foreground'); } });
   window.addEventListener('pageshow', function () { maybeRefresh('pageshow'); });
   window.addEventListener('focus', function () { maybeRefresh('focus'); });
   window.addEventListener('online', function () { maybeRefresh('online'); });
