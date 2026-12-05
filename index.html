@@ -648,9 +648,36 @@ function areaEvents(ctx) {
   });
   return out;
 }
-function mpTxt(e) {
-  if (e.lo === null) return 'MP not given';
-  return e.lo === e.hi ? 'MP ' + e.lo : 'MP ' + e.lo + '-' + e.hi;
+// Place names instead of mileposts (his ask, Sat 5 Dec 2026: "most people don't have the mileposts memorized, but they
+// know Georgetown to Copper Mountain"). I-70 exits as CDOT's own event text names them (Fri 4 Dec 2026 feed); the
+// tunnel and C-470 from this page's route config.
+var I70_PLACES = [[190, 'Vail Pass summit'], [195, 'Copper Mountain'], [203, 'Frisco'], [205, 'Silverthorne'],
+  [213.5, 'the Eisenhower Tunnel'], [216, 'the Loveland Pass exit'], [226, 'Silver Plume'], [228, 'Georgetown'],
+  [238, 'Fall River Road'], [239, 'Idaho Springs'], [243, 'Hidden Valley'], [248, 'Floyd Hill'], [251, 'El Rancho'],
+  [254, 'Genesee'], [262, 'C-470']];
+var ROUTE_NAMES = {'CO 83': 'Parker Road (CO 83)', 'C-470': 'C-470 (I-25 to I-70)', 'I-25': 'I-25 at the C-470 junction'};
+function routeName(r) {  // the selected ski area's spur reads as its own label, e.g. "CO 9 Frisco to Breckenridge"
+  var a = AREAS[(S.settings || {}).area];
+  if (a && a.spur && a.spur.route === r) return a.spur.label;
+  return ROUTE_NAMES[r] || r;
+}
+function placeAt(mp) {
+  var best = I70_PLACES[0];
+  I70_PLACES.forEach(function (p) { if (Math.abs(p[0] - mp) < Math.abs(best[0] - mp)) best = p; });
+  return best[1];
+}
+function placeSpan(lo, hi, dir) {  // I-70 only. Drive order: westbound (and no direction) reads east to west.
+  if (lo === null) return 'place not given';
+  var a = placeAt(lo), b = placeAt(hi);
+  if (a === b) return 'near ' + a;
+  return dir === 'EB' ? a + ' to ' + b : b + ' to ' + a;
+}
+function mpTxt(e) {  // where an event is, in words: I-70 by place; other roads are already named by their card
+  return e.route === 'I-70' ? placeSpan(e.lo, e.hi, e.dir) : '';
+}
+function whereTxt(e) {  // "I-70 WB Georgetown to Copper Mountain", "Parker Road (CO 83) NB"
+  if (e.route === 'I-70') return 'I-70' + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e);
+  return routeName(e.route) + (e.dir ? ', ' + e.dir : '');
 }
 function lawPlain(e) {  // {name, need}: CDOT's headline swapped for a plain name and what it requires of a car
   var h = e.head.toLowerCase();
@@ -686,13 +713,14 @@ function legStatus(leg, ctx, fr) {
     if (x.ctx || x.legs.indexOf(leg) < 0) return;
     var e = x.e, w = x.win[leg];
     if (closedNow(x)) {
-      if (overlaps(e.wins, w[0], w[1], MARGIN_MS)) red.push((e.cls === 'closure' ? 'Closed' : e.head) + ': ' + e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ' (' + winTxt(e.wins, w, ctx.now) + ')');
+      if (overlaps(e.wins, w[0], w[1], MARGIN_MS)) red.push((e.cls === 'closure' ? 'Closed' : e.head) + ': ' + whereTxt(e) + ' (' + winTxt(e.wins, w, ctx.now) + ')');
     } else if (e.cls === 'law') {
       var lp = lawPlain(e);
-      law.push(lp.name + ': ' + e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ' (now)' + (lp.need ? '. ' + lp.need : ''));
+      law.push(lp.name + ': ' + whereTxt(e) + ' (now)' + (lp.need ? '. ' + lp.need : ''));
     } else if (e.cls === 'condition' && RE_BAD.test(e.head)) {
-      var k = e.head + ' on ' + e.route;
+      var k = e.head + ' on ' + routeName(e.route);
       (cond[k] = cond[k] || []).push(e);
+      cond[k].route = e.route;
     }
   });
   ((S.nws.alerts && S.nws.alerts.list) || []).forEach(function (a) {
@@ -710,8 +738,8 @@ function legStatus(leg, ctx, fr) {
       var last = sp[sp.length - 1];
       if (last && e.lo <= last[1] + 0.5) last[1] = Math.max(last[1], e.hi); else sp.push([e.lo, e.hi]);
     });
-    var txt = sp.map(function (s) { return s[0] === s[1] ? String(s[0]) : s[0] + '-' + s[1]; }).join(', ');
-    return k + (txt ? ' MP ' + txt : ' (MP not given)') + ' (now)';
+    var txt = cond[k].route === 'I-70' ? sp.reverse().map(function (s) { return placeSpan(s[0], s[1], null); }).join('; ') : '';  // drive-up order
+    return k + (txt ? ', ' + txt : '') + ' (now)';
   });
   var yellow = law.concat(alert, conds);
   var status = red.length ? 'red' : (yellow.length ? 'yellow' : 'green');
@@ -833,7 +861,7 @@ function render() {
 
 function renderStretch(s, ctx) {
   var card = h('section', {class: 'card stretch' + (s.kind === 'ctx' ? ' ctx' : ''), 'data-key': s.key});
-  var mpLabel = s.mp ? (s.kind === 'corr' || s.kind === 'spur' ? (s.route + ' MP ' + r1(s.mp[0]) + '-' + r1(s.mp[1])) : 'MP ' + s.mp[1] + '-' + s.mp[0]) : '';
+  var mpLabel = s.mp && (s.kind === 'corr' || s.kind === 'spur') && s.label.indexOf(s.route) < 0 ? s.route : '';
   card.appendChild(h('h3', null, s.label + ' ', h('span', {class: 'mp'}, mpLabel)));
   if (s.kind === 'ctx') card.appendChild(h('div', {class: 'pass'}, 'Not on your route: shown for context, not counted in the status.'));
   else {
@@ -848,7 +876,7 @@ function renderStretch(s, ctx) {
   var span = [ctx.upMs - NEAR_MS, ctx.homeMs + NEAR_MS];
   var otherCl = 0, otherWorks = 0;
   function tagsFor(x) { return [x.legs.length === 2 ? 'both ways' : (x.legs[0] === 'up' ? 'your way up' : 'your way home')].concat(x.e.waze ? ['unverified'] : []); }
-  function base(e) { return e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ': '; }
+  function base(e) { return whereTxt(e) + ': '; }
   // closures
   mine.filter(closedNow).forEach(function (x) {
     var e = x.e;
@@ -872,10 +900,11 @@ function renderStretch(s, ctx) {
   var conds = mine.filter(function (x) { return x.e.cls === 'condition' && !closedNow(x); });
   conds.sort(function (a, b) { return (b.e.lo || 0) - (a.e.lo || 0); }).forEach(function (x) {
     var bad = RE_BAD.test(x.e.head);
-    ul.appendChild(li(bad ? 'k-bad' : 'k-ok', x.e.head + ', ' + mpTxt(x.e) + ' (CDOT, as of ' + (x.e.wins[0][0] ? hmDay(x.e.wins[0][0]) : hmDay(x.e.upd)) + ').'));
+    var where = mpTxt(x.e);
+    ul.appendChild(li(bad ? 'k-bad' : 'k-ok', x.e.head + (where ? ', ' + where : '') + ' (CDOT, as of ' + (x.e.wins[0][0] ? hmDay(x.e.wins[0][0]) : hmDay(x.e.upd)) + ').'));
   });
   gaps(conds.map(function (x) { return x.e; }), s.mp[0], s.mp[1]).forEach(function (g) {
-    ul.appendChild(li('k-gap', 'No CDOT condition report for MP ' + g[0] + '-' + g[1] + ' (not read as dry).'));
+    ul.appendChild(li('k-gap', 'No CDOT condition report ' + (s.route !== 'I-70' ? 'for part of this stretch' : (function (t) { return t.indexOf('near ') === 0 ? t : 'from ' + t; })(placeSpan(g[0], g[1], null))) + ' (not read as dry).'));
   });
   // incidents (current) and road work in the drive window
   mine.filter(function (x) { return x.e.cls === 'incident' || x.e.cls === 'other'; }).forEach(function (x) {
@@ -911,7 +940,7 @@ function renderStretch(s, ctx) {
     }).map(function (v) { return {v: v, mph: Math.min.apply(null, v.speeds)}; });
     if (sg.length) {
       var all = sg.map(function (x) { return x.mph; }), lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
-      var at = sg.filter(function (x) { return x.mph === lo; }).map(function (x) { return (x.v.dir ? x.v.dir + 'B ' : '') + 'MP ' + x.v.mp; });
+      var at = sg.filter(function (x) { return x.mph === lo; }).map(function (x) { return (x.v.dir ? x.v.dir + 'B ' : '') + (s.route === 'I-70' ? 'near ' + placeAt(x.v.mp) : 'MP ' + x.v.mp); });
       ul.appendChild(li('', lo === hi ? 'Variable speed limit signs: ' + lo + ' mph on all ' + sg.length + ' here.' :
         'Variable speed limit signs (' + sg.length + '): lowest ' + lo + ' mph at ' + at.slice(0, 3).join(', ') + (at.length > 3 ? ' and ' + (at.length - 3) + ' more' : '') +
         '; others up to ' + hi + ' mph.'));
