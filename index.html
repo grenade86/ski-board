@@ -28,6 +28,9 @@ a{color:var(--link)}
 header.band{background:var(--band);color:#fff;margin:0 calc(-1*max(12px,env(safe-area-inset-right))) 10px calc(-1*max(12px,env(safe-area-inset-left)));
 padding:calc(10px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 10px max(12px,env(safe-area-inset-left))}
 .title{font-size:22px;font-weight:800;letter-spacing:.5px;margin:0}
+header.band{position:relative}.band .title,.band .route{padding-right:60px}
+.hdr-gear{position:absolute;top:calc(8px + env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:52px;height:52px;min-width:0;padding:0;border:0;border-radius:14px;background:#ffffff1f;color:#fff;display:flex;align-items:center;justify-content:center}
+.hdr-gear svg{width:30px;height:30px;fill:currentColor}
 .route{font-size:16px;opacity:.92;margin-top:2px}
 .mode{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;background:#ffffff26;font-weight:700;font-size:15px}
 .fx{background:#c2410c;color:#fff;font-weight:800;padding:8px 10px;border-radius:10px;margin:0 0 10px}
@@ -112,6 +115,7 @@ a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weigh
   <p class="title">SKI TRIP</p>
   <div class="route" id="route">Parker to the mountains on I-70</div>
   <div class="mode" id="mode">Loading</div>
+  <button type="button" class="hdr-gear" id="hdr-gear" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></button>
 </header>
 <noscript><p class="banner stale">This page needs JavaScript to read the road and weather feeds.</p></noscript>
 <div id="fxbanner"></div>
@@ -148,7 +152,7 @@ a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weigh
 <script>
 (function () {
 'use strict';
-var VERSION = 'Ski Trip board v1.6 (Google Maps buttons on top; Going up folds once the drive up is over), Sat 5 Dec 2026';
+var VERSION = 'Ski Trip board v1.7 (Settings gear in the top banner), Sat 5 Dec 2026';
 
 // ---------------------------------------------------------------- settings and route model
 // Ported from scripts/ski_trip.py v1.1 and kb/ski-trip-config.json (Fri 4 Dec 2026).
@@ -880,8 +884,7 @@ function render() {
   if (storageError) errs.appendChild(h('li', {class: 'minor'}, 'Could not save to this phone: ' + storageError));
   errs.setAttribute('data-errors', errKeys.join(','));
   main.appendChild(errs);
-  main.appendChild(h('div', {class: 'btns'}, h('button', {type: 'button', class: 'primary', onclick: function () { refresh('button'); }}, 'Refresh now'),
-    h('button', {type: 'button', onclick: function () { document.getElementById('settings').scrollIntoView({behavior: 'smooth'}); }}, '⚙ Settings ⬇')));
+  main.appendChild(h('div', {class: 'btns'}, h('button', {type: 'button', class: 'primary', onclick: function () { refresh('button'); }}, 'Refresh now')));
   if (fv.state === 'off') main.appendChild(renderFollow(ctx, fv));
   if (ctx.dayNote) main.appendChild(h('p', {class: 'banner stale'}, ctx.dayNote));
   if (ctx.mode === 'PREVIEW') main.appendChild(h('p', {class: 'note'}, 'Preview: road conditions below are as of now, not a forecast for ' + dayLabel(ctx.skiDay) + '. Scheduled work and closures, and the weather, are matched to your drive times.'));
@@ -1422,6 +1425,8 @@ function initSettings() {
   document.getElementById('s-auto').addEventListener('click', function () { store(Object.assign({}, S.settings, {skiDay: ''}), 'Ski day set to auto (next Saturday).'); });
   document.getElementById('s-reset').addEventListener('click', function () { store(Object.assign({}, DEFAULTS), 'Back to the defaults (Copper, leave 04:55, home 14:00, next Saturday).'); });
   ['s-top', 'f-top'].forEach(function (id) { document.getElementById(id).onclick = toTop; });
+  // v1.7 (Sat 5 Dec 2026, his ask): a gear in the top banner jumps down to Settings
+  document.getElementById('hdr-gear').onclick = function () { document.getElementById('settings').scrollIntoView({behavior: 'smooth'}); };
 }
 function toTop() { window.scrollTo({top: 0, behavior: 'smooth'}); }
 
