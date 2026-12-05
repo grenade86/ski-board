@@ -140,8 +140,14 @@ var ZONE_NAMES = {
   COZ040: 'Denver metro and Parker, below 6000 ft', COZ041: 'Palmer Divide, above 6000 ft',
   COZ039: 'Golden and Jefferson County below 6000 ft', COZ036: 'Foothills: Floyd Hill, Idaho Springs, Georgetown, Empire',
   COZ034: 'Mountains above 9000 ft: the tunnel, Summit County, the passes', COZ032: 'Silverthorne and Dillon, below 9000 ft'};
-var LAW_CODES = [['passenger vehicle traction law', 'Code 15'], ['passenger vehicle chain law', 'Code 16'],
-  ['commercial motor vehicle chain law', 'CMV chain law, Code 17/18']];
+// CDOT's law names in plain words: what each one asks of a car (codot.gov/travel/winter-driving/tractionlaw, read
+// Sat 5 Dec 2026). The page names no 4WD/AWD exemption for either passenger law.
+var LAW_PLAIN = [
+  ['passenger vehicle traction law', 'Traction Law',
+   'Tires must be M+S, mountain-snowflake or all-weather with 3/16 in of tread, or carry chains or a tire sock. 4WD is no exemption'],
+  ['passenger vehicle chain law', 'CHAIN LAW',
+   'Every car, 4WD included, must have chains or a tire sock on. CDOT’s last step before closing the road'],
+  ['commercial motor vehicle chain law', 'Truck chain law', 'Trucks only; nothing changes for a car']];
 // free-flow minutes from Parker at I-70 mileposts (config route.points, OSRM Fri 4 Dec 2026)
 var I70_PTS = [[195, 123], [201, 115], [205, 110], [214, 99], [228, 81], [240, 66], [247, 57], [259, 42]];
 var I70_JOIN_MIN = 42;           // Parker to I-70 at C-470
@@ -249,6 +255,9 @@ function eventMps(p) {
     return typeof x === 'number' && isFinite(x); });
 }
 function rangeHit(lo, hi, r) { return lo === null || !(hi < r[0] || lo > r[1]); }
+// On the drive itself: a stretch of road must overlap the range, not just touch its end. CDOT's westbound Vail Pass
+// segment MP 190-195 starts at the Copper exit (MP 195) and is never driven (Sat 5 Dec 2026). A point event still counts.
+function onRange(lo, hi, r) { return lo === null || (lo === hi ? !(hi < r[0] || lo > r[1]) : hi > r[0] && lo < r[1]); }
 function inUnion(route, lo, hi) {
   for (var i = 0; i < UNION.length; i++) if (UNION[i].route === route && rangeHit(lo, hi, UNION[i].mp)) return true;
   return false;
@@ -627,7 +636,7 @@ function areaEvents(ctx) {
   var list = (S.cdot.events && S.cdot.events.list) || [], cors = areaCorridors(ctx.area), out = [];
   list.forEach(function (e) {
     var c = null, i;
-    for (i = 0; i < cors.length; i++) if (cors[i].route === e.route && rangeHit(e.lo, e.hi, cors[i].mp)) { c = cors[i]; break; }
+    for (i = 0; i < cors.length; i++) if (cors[i].route === e.route && onRange(e.lo, e.hi, cors[i].mp)) { c = cors[i]; break; }
     if (c) {
       var legs = legsOf(e, c), offs = eventOffs(e, ctx.area, c);
       out.push({e: e, c: c, legs: legs, ctx: false, win: {up: legWin(offs, 'up', ctx), home: legWin(offs, 'home', ctx)}});
@@ -643,10 +652,10 @@ function mpTxt(e) {
   if (e.lo === null) return 'MP not given';
   return e.lo === e.hi ? 'MP ' + e.lo : 'MP ' + e.lo + '-' + e.hi;
 }
-function lawCode(e) {
+function lawPlain(e) {  // {name, need}: CDOT's headline swapped for a plain name and what it requires of a car
   var h = e.head.toLowerCase();
-  for (var i = 0; i < LAW_CODES.length; i++) if (h.indexOf(LAW_CODES[i][0]) >= 0) return ' (' + LAW_CODES[i][1] + ')';
-  return '';
+  for (var i = 0; i < LAW_PLAIN.length; i++) if (h.indexOf(LAW_PLAIN[i][0]) >= 0) return {name: LAW_PLAIN[i][1], need: LAW_PLAIN[i][2]};
+  return {name: e.head, need: ''};
 }
 function winTxt(wins, near, now) {  // ski_trip.py _win_txt
   var w = wins.slice();
@@ -679,7 +688,8 @@ function legStatus(leg, ctx, fr) {
     if (closedNow(x)) {
       if (overlaps(e.wins, w[0], w[1], MARGIN_MS)) red.push((e.cls === 'closure' ? 'Closed' : e.head) + ': ' + e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ' (' + winTxt(e.wins, w, ctx.now) + ')');
     } else if (e.cls === 'law') {
-      law.push(e.head + lawCode(e) + ': ' + e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ' (now)');
+      var lp = lawPlain(e);
+      law.push(lp.name + ': ' + e.route + (e.dir ? ' ' + e.dir : '') + ' ' + mpTxt(e) + ' (now)' + (lp.need ? '. ' + lp.need : ''));
     } else if (e.cls === 'condition' && RE_BAD.test(e.head)) {
       var k = e.head + ' on ' + e.route;
       (cond[k] = cond[k] || []).push(e);
@@ -834,7 +844,7 @@ function renderStretch(s, ctx) {
   var ul = h('ul', {class: 'items'});
   if (!s.route) { card.appendChild(ul); return card; }
   if (!(S.cdot.events && S.cdot.events.list)) { ul.appendChild(li('k-gap', 'No road data yet.')); card.appendChild(ul); return card; }
-  var mine = ctx.events.filter(function (x) { return x.ctx === (s.kind === 'ctx') && x.e.route === s.route && rangeHit(x.e.lo, x.e.hi, s.mp); });
+  var mine = ctx.events.filter(function (x) { return x.ctx === (s.kind === 'ctx') && x.e.route === s.route && (s.kind === 'ctx' ? rangeHit : onRange)(x.e.lo, x.e.hi, s.mp); });
   var span = [ctx.upMs - NEAR_MS, ctx.homeMs + NEAR_MS];
   var otherCl = 0, otherWorks = 0;
   function tagsFor(x) { return [x.legs.length === 2 ? 'both ways' : (x.legs[0] === 'up' ? 'your way up' : 'your way home')].concat(x.e.waze ? ['unverified'] : []); }
@@ -855,7 +865,8 @@ function renderStretch(s, ctx) {
   if (otherCl) ul.appendChild(li('k-count', otherCl + ' other closure' + (otherCl > 1 ? 's' : '') + ' here scheduled on other days.'));
   // laws
   mine.filter(function (x) { return x.e.cls === 'law'; }).forEach(function (x) {
-    ul.appendChild(li('k-law', base(x.e) + x.e.head + lawCode(x.e) + ', ' + winTxt(x.e.wins, null, ctx.now) + '.', tagsFor(x)));
+    var lp = lawPlain(x.e);
+    ul.appendChild(li('k-law', base(x.e) + lp.name + ', ' + winTxt(x.e.wins, null, ctx.now) + '.' + (lp.need ? ' ' + lp.need + '.' : ''), tagsFor(x)));
   });
   // conditions and gaps
   var conds = mine.filter(function (x) { return x.e.cls === 'condition' && !closedNow(x); });
