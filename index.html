@@ -90,6 +90,10 @@ footer p{margin:6px 0}
 .follow-line{font-size:18px;font-weight:800;line-height:1.3}
 .follow button{margin-top:8px}
 button.wide{width:100%}
+.gm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 0}
+.gm-lbl{flex-basis:100%}
+a.gm-btn{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:700;text-decoration:none;color:var(--link)}
+a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weight:700;text-decoration:none}
 .stretch.here{border:3px solid var(--link)}
 .here-tag{display:inline-block;font-size:13px;font-weight:900;letter-spacing:1px;padding:2px 8px;border-radius:999px;background:var(--link);color:var(--card);margin-bottom:4px}
 </style>
@@ -130,7 +134,7 @@ button.wide{width:100%}
 <script>
 (function () {
 'use strict';
-var VERSION = 'Ski Trip board v1.1 (Follow my location), Sat 5 Dec 2026';
+var VERSION = 'Ski Trip board v1.2 (Follow my location, Google Maps links), Sat 5 Dec 2026';
 
 // ---------------------------------------------------------------- settings and route model
 // Ported from scripts/ski_trip.py v1.1 and kb/ski-trip-config.json (Fri 4 Dec 2026).
@@ -821,6 +825,10 @@ function render() {
         h('div', {class: 'leg-sub'}, L[3])));
     });
   main.appendChild(legsEl);
+  main.appendChild(h('div', {class: 'gm-row'}, h('span', {class: 'small gm-lbl'}, 'Live traffic and drive time in Google Maps:'),
+    [ctx.primary, ctx.primary === 'up' ? 'home' : 'up'].map(function (L) {
+      return h('a', {class: 'gm-btn', id: 'gm-' + L, href: gmDriveUrl(L, ctx), target: '_blank', rel: 'noopener noreferrer'}, L === 'up' ? 'Drive up' : 'Drive home');
+    })));
 
   // updated line, stale warning, errors
   var updTxt = busy ? 'Updating...' : (fr.updatedAt ? 'Updated ' + hm(fr.updatedAt) + ' MT' + (FX ? '' : ' \u00b7 next ' + hm(nextAt || ctx.now + REFRESH_MS)) : 'No data yet');
@@ -893,6 +901,8 @@ function renderStretch(s, ctx, badge) {
   else {
     var wu = stretchWin(s, 'up', ctx), wh = stretchWin(s, 'home', ctx);
     card.appendChild(h('div', {class: 'pass'}, 'Up ~' + hm(wu[0]) + '-' + hm(wu[1]) + ' \u00b7 Home ~' + hm(wh[0]) + '-' + hm(wh[1])));
+    var gmu = gmTrafficUrl(s);
+    if (gmu) card.appendChild(h('a', {class: 'gm', href: gmu, target: '_blank', rel: 'noopener noreferrer'}, 'Live traffic on Google Maps \u203a'));
   }
   if (s.note) card.appendChild(h('p', {class: 'note'}, s.note));
   var ul = h('ul', {class: 'items'});
@@ -1207,6 +1217,33 @@ if (FX_NAME && QS.get('pos')) {   // tests: index.html?fixture=<name>&pos=<lat>,
     F.fix = {lat: fxPos[0], lon: fxPos[1], acc: Number(QS.get('acc') || 20), at: null};
     F.dir = QS.get('dir') === 'home' ? 'home' : (QS.get('dir') === 'up' ? 'up' : null);
   }
+}
+
+// ---------------------------------------------------------------- Google Maps links (added Sat 5 Dec 2026)
+// Plain links, no key: a stretch centred with Google's traffic layer on, and turn-by-turn for each leg from wherever
+// the phone is. Google's live speeds come from the phones on the road. The links carry only the road's own
+// coordinates and a place name; this page sends nothing to Google.
+var GM_DEST = {copper: 'Copper Mountain, CO', keystone: 'Keystone Resort, CO', abasin: 'Arapahoe Basin Ski Area, CO',
+  breck: 'Breckenridge Ski Resort, CO', loveland: 'Loveland Ski Area, CO', winterpark: 'Winter Park Resort, CO'};
+function stretchPts(s) {  // the drive-path points that belong to a card (only the mapped Parker-Copper path)
+  if (s.kind !== 'i70' && s.kind !== 'corr') return [];
+  var ti = ROUTE_GEO.tags.indexOf(s.kind === 'i70' ? 'i70' : s.key);
+  if (ti < 0) return [];
+  return ROUTE_GEO.pts.filter(function (p) { return p[2] === ti && (s.kind !== 'i70' || (p[4] >= s.mp[0] && p[4] <= s.mp[1])); });
+}
+function gmTrafficUrl(s) {
+  var pts = stretchPts(s);
+  if (!pts.length) return null;
+  var mid = (pts[0][3] + pts[pts.length - 1][3]) / 2, c = pts[0];
+  pts.forEach(function (p) { if (Math.abs(p[3] - mid) < Math.abs(c[3] - mid)) c = p; });
+  var la = pts.map(function (p) { return p[0]; }), lo = pts.map(function (p) { return p[1]; });
+  var span = Math.max((Math.max.apply(null, la) - Math.min.apply(null, la)) * 110.6, (Math.max.apply(null, lo) - Math.min.apply(null, lo)) * 85.8);
+  var z = span > 30 ? 10 : span > 15 ? 11 : span > 7 ? 12 : 13;
+  return 'https://www.google.com/maps/@?api=1&map_action=map&center=' + c[0] + ',' + c[1] + '&zoom=' + z + '&layer=traffic';
+}
+function gmDriveUrl(leg, ctx) {
+  var dest = leg === 'up' ? (GM_DEST[(S.settings || {}).area] || ctx.area.name + ', CO') : 'Parker, CO';
+  return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) + '&travelmode=driving';
 }
 
 // ---------------------------------------------------------------- settings panel
