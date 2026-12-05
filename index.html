@@ -926,7 +926,7 @@ function renderStretch(s, ctx) {
       var pv = fresh.map(function (r) { return r.pave; }).filter(function (x) { return x !== null; });
       var ar = fresh.map(function (r) { return r.air; }).filter(function (x) { return x !== null; });
       var last = Math.max.apply(null, fresh.map(function (r) { return r.upd; }).concat([0]));
-      ul.appendChild(li('', 'Pavement ' + (pv.length ? rng(pv) + '\u00b0F' : 'no fresh reading') + ', air ' + (ar.length ? rng(ar) + '\u00b0F' : 'no fresh reading') +
+      ul.appendChild(li('', 'Road surface temp ' + (pv.length ? rng(pv) + '\u00b0F' : 'no fresh reading') + ', air temp ' + (ar.length ? rng(ar) + '\u00b0F' : 'no fresh reading') +
         ' (' + st.length + ' CDOT road-weather station' + (st.length > 1 ? 's' : '') + (last ? ', as of ' + hm(last) : '') +
         (st.length - fresh.length ? '; ' + (st.length - fresh.length) + ' stale or silent' : '') + ').'));
     }
@@ -983,11 +983,12 @@ function renderAlerts(ctx) {
   return box;
 }
 function hourAt(per, t) { for (var i = 0; i < per.length; i++) if (per[i].t <= t && t < per[i].t + 3600000) return per[i]; return null; }
-function wxBits(p) { return p ? p.T + '\u00b0' + p.u + ', ' + p.p + '% precip, ' + p.s + (p.w ? ', wind ' + (p.d ? p.d + ' ' : '') + p.w : '') : 'no forecast for that hour'; }
+function wxBits(p) { return p ? 'air temp ' + p.T + '\u00b0' + p.u + ', ' + p.p + '% precip, ' + p.s + (p.w ? ', wind ' + (p.d ? p.d + ' ' : '') + p.w : '') : 'no forecast for that hour'; }
 function renderWeather(ctx, openKeys) {
   var box = h('section', {'aria-label': 'Weather'});
   box.appendChild(h('h2', null, 'Weather along the way (NWS hourly)'));
   box.appendChild(h('p', {class: 'note'}, ctx.mode === 'DRIVE DAY' ? 'From now through your drive home. Bold rows: when you pass.' : 'At your pass times on ' + dayLabel(ctx.skiDay) + '. Bold rows: when you pass.'));
+  box.appendChild(h('p', {class: 'note'}, 'Temperatures here are forecast AIR temperatures. Road surface temperatures are in the road cards above, from CDOT’s road sensors.'));
   ctx.area.wx.forEach(function (k) {
     var w = WP[k], d = S.nws.hourly && S.nws.hourly[w.grid];
     var upT = ctx.upMs + w.min * 60000, hA = ctx.homeMs + boff(w.min, 1, ctx.area.total) * 60000, hB = ctx.homeMs + boff(w.min, SLOW, ctx.area.total) * 60000;
@@ -1008,7 +1009,7 @@ function renderWeather(ctx, openKeys) {
       tb.appendChild(h('tr', {class: isPass ? 'pass-row' : ''}, h('td', {class: 'num'}, hmDay(p.t)), h('td', {class: 'num'}, p.T + '\u00b0'),
         h('td', {class: 'num'}, p.p + '%'), h('td', null, p.s + (p.w ? ' \u00b7 ' + (p.d ? p.d + ' ' : '') + p.w : ''))));
     });
-    det.appendChild(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Time'), h('th', null, 'Temp'), h('th', null, 'Precip'), h('th', null, 'Sky, wind'))), tb));
+    det.appendChild(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Time'), h('th', null, 'Air temp'), h('th', null, 'Precip'), h('th', null, 'Sky, wind'))), tb));
     card.appendChild(det);
     card.appendChild(h('div', {class: 'small'}, 'NWS forecast ' + (d.upd ? 'issued ' + hmDay(d.upd) : '') + ', read ' + hm(d.lastGood) + ' MT.'));
     box.appendChild(card);
