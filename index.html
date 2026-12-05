@@ -81,7 +81,7 @@ tr.pass-row td{font-weight:800}
 .alert{border-left:6px solid var(--y)}
 .alert.minor{border-left-color:var(--line)}
 label{display:block;margin:10px 0 4px;font-weight:700;font-size:15px}
-select,input[type=time],input[type=date]{width:100%;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+select,input[type=time],input[type=date],input[type=text]{width:100%;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
 footer{margin-top:26px;font-size:14px;color:var(--muted)}
 footer p{margin:6px 0}
 .small{font-size:13px;color:var(--muted)}
@@ -118,6 +118,9 @@ a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weigh
   <input type="time" id="s-home" step="300">
   <label for="s-day">Ski day</label>
   <input type="date" id="s-day">
+  <label for="s-addr">Home address, for the Drive home button</label>
+  <input type="text" id="s-addr" autocomplete="street-address" placeholder="Street, town" maxlength="200">
+  <p class="small">Saved on this phone only. It is never part of this page or sent anywhere, except to Google Maps when you tap Drive home.</p>
   <div class="btns"><button type="button" id="s-auto">Auto: next Saturday</button></div>
   <div class="btns"><button type="button" class="primary" id="s-save">Save</button><button type="button" id="s-reset">Defaults</button></div>
   <p class="small" id="s-msg">Saved on this phone only. The home-screen app keeps its own copy, separate from Safari.</p>
@@ -134,7 +137,7 @@ a.gm{display:inline-block;margin-top:4px;padding:8px 0;font-size:15px;font-weigh
 <script>
 (function () {
 'use strict';
-var VERSION = 'Ski Trip board v1.2 (Follow my location, Google Maps links), Sat 5 Dec 2026';
+var VERSION = 'Ski Trip board v1.3 (Follow my location, Google Maps links, home address on the phone), Sat 5 Dec 2026';
 
 // ---------------------------------------------------------------- settings and route model
 // Ported from scripts/ski_trip.py v1.1 and kb/ski-trip-config.json (Fri 4 Dec 2026).
@@ -828,7 +831,7 @@ function render() {
   main.appendChild(h('div', {class: 'gm-row'}, h('span', {class: 'small gm-lbl'}, 'Live traffic and drive time in Google Maps:'),
     [ctx.primary, ctx.primary === 'up' ? 'home' : 'up'].map(function (L) {
       return h('a', {class: 'gm-btn', id: 'gm-' + L, href: gmDriveUrl(L, ctx), target: '_blank', rel: 'noopener noreferrer'}, L === 'up' ? 'Drive up' : 'Drive home');
-    })));
+    }), homeAddr() ? null : h('span', {class: 'small gm-lbl'}, 'Drive home goes to Parker until you add your home address in Settings (kept on this phone only).')));
 
   // updated line, stale warning, errors
   var updTxt = busy ? 'Updating...' : (fr.updatedAt ? 'Updated ' + hm(fr.updatedAt) + ' MT' + (FX ? '' : ' \u00b7 next ' + hm(nextAt || ctx.now + REFRESH_MS)) : 'No data yet');
@@ -1241,8 +1244,13 @@ function gmTrafficUrl(s) {
   var z = span > 30 ? 10 : span > 15 ? 11 : span > 7 ? 12 : 13;
   return 'https://www.google.com/maps/@?api=1&map_action=map&center=' + c[0] + ',' + c[1] + '&zoom=' + z + '&layer=traffic';
 }
+var HOME_ADDR = null;   // the family's home address: typed in Settings, kept in this phone's storage only
+function homeAddr() {
+  if (HOME_ADDR === null) HOME_ADDR = FX_NAME ? (QS.get('home') || '') : String(load('homeAddr', '') || '');
+  return HOME_ADDR;
+}
 function gmDriveUrl(leg, ctx) {
-  var dest = leg === 'up' ? (GM_DEST[(S.settings || {}).area] || ctx.area.name + ', CO') : 'Parker, CO';
+  var dest = leg === 'up' ? (GM_DEST[(S.settings || {}).area] || ctx.area.name + ', CO') : (homeAddr() || 'Parker, CO');
   return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) + '&travelmode=driving';
 }
 
@@ -1255,6 +1263,7 @@ function initSettings() {
     document.getElementById('s-up').value = S.settings.leaveUp;
     document.getElementById('s-home').value = S.settings.leaveHome;
     document.getElementById('s-day').value = S.settings.skiDay || buildCtx().skiDay;
+    document.getElementById('s-addr').value = homeAddr();
   }
   fill();
   var msg = document.getElementById('s-msg');
@@ -1267,6 +1276,8 @@ function initSettings() {
   document.getElementById('s-save').addEventListener('click', function () {
     var up = document.getElementById('s-up').value, home = document.getElementById('s-home').value, day = document.getElementById('s-day').value;
     if (!/^\d\d:\d\d$/.test(up) || !/^\d\d:\d\d$/.test(home)) { msg.textContent = 'Times need hours and minutes, like 04:55.'; return; }
+    HOME_ADDR = document.getElementById('s-addr').value.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!FX_NAME) save('homeAddr', HOME_ADDR);   // its own key: Defaults does not wipe it
     var auto = autoSkiDay(nowMs(), S.settings, AREAS[sel.value] || AREAS.copper);
     store({area: AREAS[sel.value] ? sel.value : 'copper', leaveUp: up, leaveHome: home, skiDay: (/^\d{4}-\d\d-\d\d$/.test(day) && day !== auto) ? day : ''}, 'Saved.');
   });
